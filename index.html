@@ -3,171 +3,139 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Pinball</title>
+<title>Pinball — 花月 Kagetsu</title>
 <style>
+  @import url('https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@400;700&display=swap');
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body {
-    background: #0a0a0a;
+    background: #0d0d1a;
     display: flex;
     justify-content: center;
     align-items: center;
     height: 100vh;
-    font-family: 'Courier New', monospace;
+    font-family: 'Zen Maru Gothic', sans-serif;
     overflow: hidden;
   }
-  #wrapper {
-    position: relative;
-  }
+  #wrapper { position: relative; }
   canvas {
     display: block;
-    border-radius: 12px;
-    box-shadow: 0 0 60px rgba(120, 40, 255, 0.3), inset 0 0 60px rgba(0,0,0,0.5);
+    border-radius: 14px;
   }
   #hud {
     position: absolute;
-    top: 16px;
-    left: 0;
-    right: 0;
+    top: 14px; left: 0; right: 0;
     display: flex;
     justify-content: space-between;
-    padding: 0 24px;
+    padding: 0 22px;
     pointer-events: none;
-    z-index: 1;
+    z-index: 10;
   }
   #hud span {
-    color: #fff;
-    font-size: 18px;
-    text-shadow: 0 0 10px rgba(255,200,50,0.8);
+    color: #e8dcd0;
+    font-size: 15px;
+    font-weight: 700;
+    text-shadow: 0 1px 6px rgba(10,10,20,0.9), 0 0 14px rgba(200,160,180,0.25);
     letter-spacing: 2px;
   }
   #message {
     position: absolute;
-    top: 50%;
-    left: 50%;
+    top: 50%; left: 50%;
     transform: translate(-50%, -50%);
-    color: #fff;
-    font-size: 28px;
+    color: #e8dcd0;
+    font-size: 26px;
+    font-weight: 700;
     text-align: center;
-    text-shadow: 0 0 20px rgba(255,100,200,0.9);
+    text-shadow: 0 2px 10px rgba(10,10,20,0.9), 0 0 24px rgba(200,160,180,0.3);
     pointer-events: none;
-    z-index: 2;
+    z-index: 11;
     letter-spacing: 3px;
     line-height: 1.6;
+  }
+  #charSelect {
+    position: absolute;
+    bottom: 12px; left: 0; right: 0;
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    z-index: 12;
+  }
+  #charSelect button {
+    background: rgba(15, 15, 30, 0.8);
+    color: #e8dcd0;
+    border: 2px solid rgba(180, 120, 140, 0.35);
+    border-radius: 8px;
+    padding: 5px 12px;
+    font-family: 'Comfortaa', sans-serif;
+    font-size: 11px;
+    cursor: pointer;
+    letter-spacing: 1px;
+    transition: all 0.25s;
+    backdrop-filter: blur(4px);
+  }
+  #charSelect button:hover {
+    background: rgba(40, 20, 35, 0.8);
+    border-color: rgba(220, 140, 160, 0.5);
+  }
+  #charSelect button.active {
+    background: rgba(80, 30, 50, 0.8);
+    border-color: #d4708a;
+    color: #fff;
+    box-shadow: 0 0 12px rgba(220, 140, 160, 0.3);
   }
 </style>
 </head>
 <body>
 <div id="wrapper">
-  <canvas id="game"></canvas>
   <div id="hud">
     <span id="scoreDisplay">SCORE: 0</span>
+    <span id="hiDisplay">HI: 0</span>
     <span id="ballDisplay">BALLS: 3</span>
   </div>
   <div id="message"></div>
+  <div id="charSelect" style="display:none;"></div>
 </div>
 
-<script>
-const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+
+// ─── DOM refs ───
 const msgEl = document.getElementById('message');
 const scoreEl = document.getElementById('scoreDisplay');
+const hiEl = document.getElementById('hiDisplay');
 const ballEl = document.getElementById('ballDisplay');
 
-// Table dimensions
-const W = 400;
-const H = 700;
-canvas.width = W;
-canvas.height = H;
+// (Character selector removed — silver marble ball)
 
-// Game state
-let score = 0;
-let balls = 3;
-let gameOver = false;
-let launched = false;
-let plungerPower = 0;
-let plungerCharging = false;
-
-// Ball
-const ball = { x: W - 22, y: H - 60, vx: 0, vy: 0, r: 10, active: false };
-
-// Physics
-const GRAVITY = 0.15;
-const FRICTION = 0.999;
-const BOUNCE = 0.95;
-
-// Flippers
-const flippers = [
-  { x: 130, y: H - 80, angle: 0.4, targetAngle: 0.4, length: 60, dir: 1, side: 'left' },
-  { x: W - 130, y: H - 80, angle: Math.PI - 0.4, targetAngle: Math.PI - 0.4, length: 60, dir: -1, side: 'right' }
-];
-
-// Bumpers
-const bumpers = [
-  { x: 120, y: 200, r: 25, score: 100, hit: 0 },
-  { x: W - 120, y: 200, r: 25, score: 100, hit: 0 },
-  { x: W / 2, y: 160, r: 25, score: 100, hit: 0 },
-  { x: W / 2 - 50, y: 300, r: 20, score: 50, hit: 0 },
-  { x: W / 2 + 50, y: 300, r: 20, score: 50, hit: 0 },
-  { x: W / 2, y: 260, r: 20, score: 75, hit: 0 },
-];
-
-// Slingshots (triangular kickers)
-const slings = [
-  { x1: 60, y1: H - 180, x2: 60, y2: H - 100, x3: 110, y3: H - 100, hit: 0 },
-  { x1: W - 60, y1: H - 180, x2: W - 60, y2: H - 100, x3: W - 110, y3: H - 100, hit: 0 },
-];
-
-// Targets (rollover lanes at top)
-const targets = [];
-for (let i = 0; i < 4; i++) {
-  targets.push({ x: 100 + i * 60, y: 90, w: 20, h: 8, lit: false, score: 200 });
+// ─── Leaderboard ───
+let leaderboard = JSON.parse(localStorage.getItem('pinball_top10') || '[]');
+function getHighScore() { return leaderboard.length > 0 ? leaderboard[0] : 0; }
+let highScore = getHighScore();
+hiEl.textContent = 'HI: ' + highScore;
+function saveScore(s) {
+  if (s <= 0) return;
+  leaderboard.push(s);
+  leaderboard.sort((a, b) => b - a);
+  leaderboard = leaderboard.slice(0, 10);
+  localStorage.setItem('pinball_top10', JSON.stringify(leaderboard));
+  highScore = leaderboard[0];
+  hiEl.textContent = 'HI: ' + highScore;
 }
 
-// Build curved corner from arc segments
-function arcWall(cx, cy, r, startAngle, endAngle, steps) {
-  const segs = [];
-  for (let i = 0; i < steps; i++) {
-    const a1 = startAngle + (endAngle - startAngle) * (i / steps);
-    const a2 = startAngle + (endAngle - startAngle) * ((i + 1) / steps);
-    segs.push({
-      x1: cx + Math.cos(a1) * r,
-      y1: cy + Math.sin(a1) * r,
-      x2: cx + Math.cos(a2) * r,
-      y2: cy + Math.sin(a2) * r,
-    });
-  }
-  return segs;
-}
-
-// Walls (line segments)
-// Top-right curve: center (W-50, 50), R=40
-// Arc from -90° (top, connects to top wall) to 0° (right, connects to outer wall)
-// Top-left curve: center (50, 50), R=40
-// Arc from 180° (left, connects to left wall) to 270° (top, connects to top wall)
-const walls = [
-  // Left wall — runs full height down to flipper area, then angles to drain
-  { x1: 10, y1: 50, x2: 10, y2: H - 180 },
-  { x1: 10, y1: H - 180, x2: 60, y2: H - 100 },
-  { x1: 60, y1: H - 100, x2: 80, y2: H - 60 },
-  { x1: 80, y1: H - 60, x2: 90, y2: H - 10 },
-  // Right playfield wall (separator from plunger lane)
-  { x1: W - 35, y1: 130, x2: W - 35, y2: H - 180 },
-  { x1: W - 35, y1: H - 180, x2: W - 60, y2: H - 100 },
-  { x1: W - 60, y1: H - 100, x2: W - 80, y2: H - 60 },
-  { x1: W - 80, y1: H - 60, x2: W - 90, y2: H - 10 },
-  // Top wall (connects between the two corner curves)
-  { x1: 50, y1: 10, x2: W - 50, y2: 10 },
-  // Plunger lane outer wall (right edge, starts where curve ends)
-  { x1: W - 10, y1: 50, x2: W - 10, y2: H },
-  // Top-left corner curve
-  ...arcWall(50, 50, 40, Math.PI, Math.PI * 1.5, 10),
-  // Top-right corner curve — guides ball from plunger lane into playfield
-  ...arcWall(W - 50, 50, 40, -Math.PI * 0.5, 0, 10),
-];
-
-// Message helper
+// ─── Message helpers ───
 function setMessage(lines) {
-  // lines is an array of {text, size?} objects
   while (msgEl.firstChild) msgEl.removeChild(msgEl.firstChild);
   lines.forEach((line, i) => {
     if (i > 0) msgEl.appendChild(document.createElement('br'));
@@ -177,65 +145,1167 @@ function setMessage(lines) {
     msgEl.appendChild(span);
   });
 }
+function clearMessage() { while (msgEl.firstChild) msgEl.removeChild(msgEl.firstChild); }
+setMessage([{ text: '花月 KAGETSU' }, { text: 'PRESS SPACE TO LAUNCH', size: 14 }]);
 
-function clearMessage() {
-  while (msgEl.firstChild) msgEl.removeChild(msgEl.firstChild);
+// ─── Table dimensions (2D physics space) ───
+const W = 400, H = 700;
+
+// ─── Three.js setup ───
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+renderer.setSize(W, H);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.8;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.getElementById('wrapper').prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x0d0d1a, 0.0005);
+scene.background = new THREE.Color(0x121225);
+
+// Camera — looking down at the table at a slight angle
+const camera = new THREE.PerspectiveCamera(50, W / H, 1, 2000);
+camera.position.set(W / 2, -180, 620);
+camera.lookAt(W / 2, H / 2 - 40, 0);
+
+// ─── Lighting ───
+const ambientLight = new THREE.AmbientLight(0x6a7a9a, 1.6);
+scene.add(ambientLight);
+
+// Hemisphere light — cool moonlit sky / warm lantern ground
+const hemiLight = new THREE.HemisphereLight(0x8090c0, 0x3a2a20, 0.9);
+scene.add(hemiLight);
+
+const dirLight = new THREE.DirectionalLight(0xc0d0f0, 2.0);
+dirLight.position.set(100, -200, 500);
+dirLight.castShadow = true;
+dirLight.shadow.mapSize.set(1024, 1024);
+dirLight.shadow.camera.left = -250;
+dirLight.shadow.camera.right = 450;
+dirLight.shadow.camera.top = -50;
+dirLight.shadow.camera.bottom = 750;
+dirLight.shadow.camera.near = 100;
+dirLight.shadow.camera.far = 900;
+scene.add(dirLight);
+
+// Warm lantern fill from below
+const fillLight = new THREE.DirectionalLight(0xe0a070, 0.6);
+fillLight.position.set(200, 800, 300);
+scene.add(fillLight);
+
+// Cool rim light — moonlight edge
+const rimLight = new THREE.DirectionalLight(0x8090d0, 0.5);
+rimLight.position.set(-100, 0, 400);
+scene.add(rimLight);
+
+// Soft top-down moonlight fill
+const topLight = new THREE.DirectionalLight(0xd0d8f0, 0.5);
+topLight.position.set(W / 2, H / 2, 600);
+scene.add(topLight);
+
+// ─── Post-processing ───
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(W, H), 0.5, 0.5, 0.65);
+composer.addPass(bloomPass);
+
+// Custom Ghibli shader pass
+const GhibliShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    u_time: { value: 0 },
+    u_resolution: { value: new THREE.Vector2(W, H) },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    precision highp float;
+    uniform sampler2D tDiffuse;
+    uniform float u_time;
+    uniform vec2 u_resolution;
+    varying vec2 vUv;
+
+    float rand(vec2 co) {
+      return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
+    }
+    float noise(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(
+        mix(rand(i), rand(i + vec2(1,0)), f.x),
+        mix(rand(i + vec2(0,1)), rand(i + vec2(1,1)), f.x),
+        f.y
+      );
+    }
+
+    void main() {
+      vec2 uv = vUv;
+      vec4 tex = texture2D(tDiffuse, uv);
+      vec3 col = tex.rgb;
+
+      // Japanese moonlit color grading — cool indigo with warm sakura accents
+      col = pow(col, vec3(1.02, 0.98, 0.92));
+      col.r *= 1.02;
+      col.b *= 1.08;
+      col += 0.015;
+
+      // Heavy film grain — vintage 8mm feel, two layers
+      float grain1 = rand(uv * u_time * 0.5 + vec2(sin(u_time), cos(u_time * 0.7))) * 0.08 - 0.04;
+      float grain2 = rand(uv * 300.0 + vec2(u_time * 0.3, u_time * 0.17)) * 0.05 - 0.025;
+      col += grain1 + grain2;
+
+      // Film dust / scratches — bright specks that flicker
+      float scratch = rand(vec2(uv.x * 2.0, floor(u_time * 12.0)));
+      float scratchLine = smoothstep(0.997, 1.0, scratch) * 0.12;
+      col += scratchLine;
+
+      // Horizontal scan lines — subtle CRT / old film feel
+      float scanline = sin(uv.y * u_resolution.y * 1.5) * 0.03;
+      col -= scanline;
+
+      // Aged paper / emulsion texture
+      float paper = noise(uv * 80.0 + u_time * 0.03) * 0.04;
+      float paperL = noise(uv * 15.0 + 3.0) * 0.035;
+      col += paper + paperL;
+
+      // Heavy vignette — dark edges like old lens
+      float dist = distance(uv, vec2(0.5, 0.48));
+      float vig = 1.0 - smoothstep(0.3, 0.85, dist) * 0.45;
+      col *= vig;
+
+      // Corner darkening — extra vintage
+      float corner = length((uv - 0.5) * vec2(1.2, 1.0));
+      col *= 1.0 - smoothstep(0.5, 1.0, corner) * 0.2;
+
+      // Moonbeams — soft silver-blue light shafts from above
+      for (int i = 0; i < 3; i++) {
+        float fi = float(i);
+        float rx = 0.25 + fi * 0.22 + sin(u_time * 0.15 + fi * 2.5) * 0.04;
+        float ray = smoothstep(0.4, 0.0, uv.y) * exp(-12.0 * pow(uv.x - rx, 2.0));
+        ray *= 0.04 * (0.7 + 0.3 * sin(u_time * 0.25 + fi));
+        col += vec3(0.75, 0.8, 1.0) * ray;
+      }
+
+      // Chromatic aberration — stronger for vintage feel
+      float ca = 0.002;
+      float caR = texture2D(tDiffuse, uv + vec2(ca, 0.0)).r;
+      float caB = texture2D(tDiffuse, uv - vec2(ca, 0.0)).b;
+      col.r = mix(col.r, caR * 1.06, 0.55);
+      col.b = mix(col.b, caB, 0.55);
+
+      // Desaturation — faded vintage film
+      float lum = dot(col, vec3(0.299, 0.587, 0.114));
+      col = mix(vec3(lum), col, 0.78);
+
+      // Slight warm sepia tint on shadows
+      col += vec3(0.02, 0.01, -0.01) * (1.0 - lum);
+
+      // Lifted blacks — vintage film doesn't go pure black
+      col = max(col, vec3(0.03, 0.025, 0.035));
+
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `
+};
+const ghibliPass = new ShaderPass(GhibliShader);
+composer.addPass(ghibliPass);
+
+// ─── Table surface ───
+const tableGeo = new THREE.PlaneGeometry(W + 40, H + 40);
+const tableMat = new THREE.MeshStandardMaterial({
+  color: 0x1a1a28,
+  roughness: 0.85,
+  metalness: 0.05,
+});
+const tableMesh = new THREE.Mesh(tableGeo, tableMat);
+tableMesh.position.set(W / 2, H / 2, -5);
+tableMesh.receiveShadow = true;
+scene.add(tableMesh);
+
+// Sand/stone texture overlay on table — zen garden
+const grassGeo = new THREE.PlaneGeometry(W, H);
+const grassMat = new THREE.MeshStandardMaterial({
+  color: 0x2a2a3a,
+  roughness: 0.9,
+  metalness: 0,
+  transparent: true,
+  opacity: 0.3,
+});
+const grassMesh = new THREE.Mesh(grassGeo, grassMat);
+grassMesh.position.set(W / 2, H / 2, -4);
+scene.add(grassMesh);
+
+// ─── 3D Wall builder ───
+const sharedWallMat = new THREE.MeshStandardMaterial({ color: 0x2a1a18, roughness: 0.4, metalness: 0.15 });
+const sharedMossMat = new THREE.MeshStandardMaterial({ color: 0x8a2030, roughness: 0.5, metalness: 0.1, transparent: true, opacity: 0.7 });
+
+function createWall(x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const len = Math.sqrt(dx * dx + dy * dy);
+  if (len < 1) return;
+  const angle = Math.atan2(dy, dx);
+  const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+
+  const wallMesh = new THREE.Mesh(new THREE.BoxGeometry(len, 5, 18), sharedWallMat);
+  wallMesh.position.set(mx, my, 4);
+  wallMesh.rotation.z = angle;
+  wallMesh.castShadow = true;
+  wallMesh.receiveShadow = true;
+  scene.add(wallMesh);
+
+  const mossMesh = new THREE.Mesh(new THREE.BoxGeometry(len, 3, 4), sharedMossMat);
+  mossMesh.position.set(mx, my, 14);
+  mossMesh.rotation.z = angle;
+  scene.add(mossMesh);
 }
 
-// Initial message
-setMessage([{ text: 'PINBALL' }, { text: 'PRESS SPACE TO LAUNCH', size: 14 }]);
+// ─── 3D Stone lantern (tōrō) bumpers ───
+const bumperMeshes = [];
+function createMushroomBumper(x, y, r) {
+  const group = new THREE.Group();
+  group.position.set(x, y, 0);
 
-// Input
+  // Stone pillar base
+  const stemGeo = new THREE.CylinderGeometry(r * 0.25, r * 0.3, r * 0.9, 6);
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0x4a4a50, roughness: 0.9, metalness: 0.02 });
+  const stem = new THREE.Mesh(stemGeo, stemMat);
+  stem.rotation.x = Math.PI / 2;
+  stem.position.z = r * 0.3;
+  stem.castShadow = true;
+  group.add(stem);
+
+  // Lantern roof — pagoda-style cap
+  const capGeo = new THREE.ConeGeometry(r * 1.1, r * 0.5, 4);
+  const capMat = new THREE.MeshStandardMaterial({
+    color: 0x8a2020,
+    roughness: 0.45,
+    metalness: 0.1,
+    emissive: 0x200505,
+    emissiveIntensity: 0.2,
+  });
+  const cap = new THREE.Mesh(capGeo, capMat);
+  cap.rotation.x = -Math.PI / 2;
+  cap.rotation.z = Math.PI / 4;
+  cap.position.z = r * 0.85;
+  cap.castShadow = true;
+  group.add(cap);
+
+  // Lantern body — warm glowing center
+  const lanternGeo = new THREE.BoxGeometry(r * 0.5, r * 0.5, r * 0.4, 1, 1, 1);
+  const lanternMat = new THREE.MeshStandardMaterial({
+    color: 0xf0d8a0, roughness: 0.3, metalness: 0,
+    transparent: true, opacity: 0.6,
+    emissive: 0xe0a050, emissiveIntensity: 0.4,
+  });
+  const lantern = new THREE.Mesh(lanternGeo, lanternMat);
+  lantern.position.z = r * 0.6;
+  group.add(lantern);
+
+  // Warm point light inside lantern
+  const bLight = new THREE.PointLight(0xffa040, 0.3, r * 4, 2);
+  bLight.position.z = r * 0.6;
+  group.add(bLight);
+
+  scene.add(group);
+  bumperMeshes.push({ group, capMat, light: bLight, baseColor: 0x8a2020 });
+  return group;
+}
+
+// ─── 3D Slingshot builder ───
+function createSlingshot(x1, y1, x2, y2, x3, y3) {
+  const shape = new THREE.Shape();
+  shape.moveTo(x1, y1);
+  shape.lineTo(x2, y2);
+  shape.lineTo(x3, y3);
+  shape.closePath();
+  const extrudeSettings = { depth: 10, bevelEnabled: true, bevelThickness: 1, bevelSize: 1, bevelSegments: 2 };
+  const geo = new THREE.ExtrudeGeometry(shape, extrudeSettings);
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x2a1a15,
+    roughness: 0.5,
+    metalness: 0.1,
+    emissive: 0x100505,
+    emissiveIntensity: 0.1,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.z = -2;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  scene.add(mesh);
+  return { mesh, mat };
+}
+
+// ─── 3D Flippers ───
+const flipperMeshes = [];
+function createFlipper(x, y) {
+  const group = new THREE.Group();
+  group.position.set(x, y, 5);
+
+  // Bamboo flipper
+  const branchGeo = new THREE.CylinderGeometry(3, 5, 60, 8);
+  const branchMat = new THREE.MeshStandardMaterial({
+    color: 0x5a7a3a,
+    roughness: 0.55,
+    metalness: 0.08,
+  });
+  const branch = new THREE.Mesh(branchGeo, branchMat);
+  branch.rotation.z = Math.PI / 2;
+  branch.position.x = 30;
+  branch.castShadow = true;
+  group.add(branch);
+
+  // Pivot knot
+  const knotGeo = new THREE.SphereGeometry(6, 10, 8);
+  const knotMat = new THREE.MeshStandardMaterial({ color: 0x3a5a2a, roughness: 0.6 });
+  const knot = new THREE.Mesh(knotGeo, knotMat);
+  knot.castShadow = true;
+  group.add(knot);
+
+  scene.add(group);
+  flipperMeshes.push(group);
+  return group;
+}
+
+// ─── 3D Target (omamori charm) builder ───
+function createTarget(x, y) {
+  const group = new THREE.Group();
+  group.position.set(x, y, 5);
+  const bodyGeo = new THREE.BoxGeometry(12, 8, 5, 1, 1, 1);
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0xc02040,
+    roughness: 0.5,
+    metalness: 0.05,
+    emissive: 0x200508,
+    emissiveIntensity: 0.1,
+  });
+  const body = new THREE.Mesh(bodyGeo, bodyMat);
+  body.castShadow = true;
+  group.add(body);
+
+  // Gold trim on charm
+  const trimGeo = new THREE.BoxGeometry(13, 1.5, 5.5);
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xd4a830, roughness: 0.3, metalness: 0.4 });
+  const trim = new THREE.Mesh(trimGeo, trimMat);
+  trim.position.z = 0.5;
+  group.add(trim);
+
+  scene.add(group);
+  return { group, bodyMat };
+}
+
+// ─── Firefly particle system ───
+const fireflyCount = 60;
+const fireflyGeo = new THREE.BufferGeometry();
+const fireflyPositions = new Float32Array(fireflyCount * 3);
+const fireflySizes = new Float32Array(fireflyCount);
+const fireflyPhases = new Float32Array(fireflyCount);
+
+for (let i = 0; i < fireflyCount; i++) {
+  fireflyPositions[i * 3] = Math.random() * W;
+  fireflyPositions[i * 3 + 1] = Math.random() * H;
+  fireflyPositions[i * 3 + 2] = 10 + Math.random() * 60;
+  fireflySizes[i] = 2 + Math.random() * 4;
+  fireflyPhases[i] = Math.random() * Math.PI * 2;
+}
+
+fireflyGeo.setAttribute('position', new THREE.BufferAttribute(fireflyPositions, 3));
+fireflyGeo.setAttribute('size', new THREE.BufferAttribute(fireflySizes, 1));
+fireflyGeo.setAttribute('phase', new THREE.BufferAttribute(fireflyPhases, 1));
+
+const fireflyMat = new THREE.ShaderMaterial({
+  uniforms: { u_time: { value: 0 } },
+  vertexShader: `
+    attribute float size;
+    attribute float phase;
+    uniform float u_time;
+    varying float vAlpha;
+    void main() {
+      vec3 pos = position;
+      pos.x += sin(u_time * 0.3 + phase) * 8.0;
+      pos.y += cos(u_time * 0.2 + phase * 1.3) * 6.0;
+      pos.z += sin(u_time * 0.4 + phase * 0.7) * 5.0;
+      vAlpha = 0.4 + 0.5 * sin(u_time * 1.5 + phase * 3.0);
+      vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+      gl_PointSize = size * (200.0 / -mvPos.z);
+      gl_Position = projectionMatrix * mvPos;
+    }
+  `,
+  fragmentShader: `
+    varying float vAlpha;
+    void main() {
+      float d = length(gl_PointCoord - 0.5) * 2.0;
+      float glow = exp(-d * d * 3.0);
+      vec3 col = mix(vec3(1.0, 0.8, 0.5), vec3(1.0, 0.6, 0.4), d);
+      gl_FragColor = vec4(col, glow * vAlpha);
+    }
+  `,
+  transparent: true,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+
+const fireflyPoints = new THREE.Points(fireflyGeo, fireflyMat);
+scene.add(fireflyPoints);
+
+// ─── Falling leaves particle system ───
+const leafCount = 25;
+const leafGeo = new THREE.BufferGeometry();
+const leafPositions = new Float32Array(leafCount * 3);
+const leafSizes = new Float32Array(leafCount);
+const leafPhases = new Float32Array(leafCount);
+for (let i = 0; i < leafCount; i++) {
+  leafPositions[i * 3] = Math.random() * (W + 100) - 50;
+  leafPositions[i * 3 + 1] = Math.random() * H;
+  leafPositions[i * 3 + 2] = 30 + Math.random() * 80;
+  leafSizes[i] = 3 + Math.random() * 5;
+  leafPhases[i] = Math.random() * Math.PI * 2;
+}
+leafGeo.setAttribute('position', new THREE.BufferAttribute(leafPositions, 3));
+leafGeo.setAttribute('size', new THREE.BufferAttribute(leafSizes, 1));
+leafGeo.setAttribute('phase', new THREE.BufferAttribute(leafPhases, 1));
+
+const leafMat = new THREE.ShaderMaterial({
+  uniforms: { u_time: { value: 0 } },
+  vertexShader: `
+    attribute float size;
+    attribute float phase;
+    uniform float u_time;
+    varying float vAlpha;
+    varying float vPhase;
+    void main() {
+      vPhase = phase;
+      vec3 pos = position;
+      // Drift down and sideways
+      float t = u_time * 0.4 + phase * 10.0;
+      pos.y = mod(pos.y + t * 30.0, 800.0) - 50.0;
+      pos.x += sin(t * 0.7 + phase * 5.0) * 25.0;
+      pos.z += cos(t * 0.5 + phase * 3.0) * 8.0;
+      vAlpha = 0.5 + 0.3 * sin(t + phase * 2.0);
+      vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+      gl_PointSize = size * (250.0 / -mvPos.z);
+      gl_Position = projectionMatrix * mvPos;
+    }
+  `,
+  fragmentShader: `
+    varying float vAlpha;
+    varying float vPhase;
+    void main() {
+      vec2 p = gl_PointCoord - 0.5;
+      // Leaf shape — stretched ellipse rotated
+      float angle = vPhase * 3.0;
+      float ca = cos(angle), sa = sin(angle);
+      vec2 rp = vec2(ca * p.x - sa * p.y, sa * p.x + ca * p.y);
+      float d = length(rp * vec2(1.0, 2.0));
+      if (d > 0.4) discard;
+      float alpha = (0.4 - d) * 3.0 * vAlpha;
+      // Sakura petal colors — soft pinks and whites
+      vec3 col = mix(vec3(1.0, 0.75, 0.8), vec3(1.0, 0.85, 0.88), vPhase);
+      col = mix(col, vec3(1.0, 0.9, 0.95), sin(vPhase * 7.0) * 0.5 + 0.5);
+      gl_FragColor = vec4(col, alpha);
+    }
+  `,
+  transparent: true,
+  depthWrite: false,
+});
+const leafPoints = new THREE.Points(leafGeo, leafMat);
+scene.add(leafPoints);
+
+// ─── Mist / fog planes drifting across table ───
+const mistPlanes = [];
+for (let i = 0; i < 4; i++) {
+  const mistGeo = new THREE.PlaneGeometry(200, 60);
+  const mistMat = new THREE.MeshBasicMaterial({
+    color: 0xa0a8c0,
+    transparent: true,
+    opacity: 0.04,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const mist = new THREE.Mesh(mistGeo, mistMat);
+  mist.position.set(
+    Math.random() * W,
+    150 + i * 150,
+    5 + i * 3
+  );
+  mist.rotation.x = -0.1;
+  scene.add(mist);
+  mistPlanes.push({ mesh: mist, speed: 0.15 + Math.random() * 0.2, phase: Math.random() * Math.PI * 2 });
+}
+
+// ─── Dust motes — very fine particles floating in light beams ───
+const dustCount = 80;
+const dustGeo = new THREE.BufferGeometry();
+const dustPositions = new Float32Array(dustCount * 3);
+const dustSizes = new Float32Array(dustCount);
+const dustPhases = new Float32Array(dustCount);
+for (let i = 0; i < dustCount; i++) {
+  dustPositions[i * 3] = Math.random() * W;
+  dustPositions[i * 3 + 1] = Math.random() * H;
+  dustPositions[i * 3 + 2] = 5 + Math.random() * 40;
+  dustSizes[i] = 0.5 + Math.random() * 1.5;
+  dustPhases[i] = Math.random() * Math.PI * 2;
+}
+dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+dustGeo.setAttribute('size', new THREE.BufferAttribute(dustSizes, 1));
+dustGeo.setAttribute('phase', new THREE.BufferAttribute(dustPhases, 1));
+
+const dustMat = new THREE.ShaderMaterial({
+  uniforms: { u_time: { value: 0 } },
+  vertexShader: `
+    attribute float size;
+    attribute float phase;
+    uniform float u_time;
+    varying float vAlpha;
+    void main() {
+      vec3 pos = position;
+      pos.x += sin(u_time * 0.15 + phase * 4.0) * 12.0;
+      pos.y += cos(u_time * 0.1 + phase * 3.0) * 8.0;
+      pos.z += sin(u_time * 0.2 + phase * 5.0) * 4.0;
+      vAlpha = 0.15 + 0.15 * sin(u_time * 0.8 + phase * 6.0);
+      vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+      gl_PointSize = size * (150.0 / -mvPos.z);
+      gl_Position = projectionMatrix * mvPos;
+    }
+  `,
+  fragmentShader: `
+    varying float vAlpha;
+    void main() {
+      float d = length(gl_PointCoord - 0.5) * 2.0;
+      if (d > 1.0) discard;
+      float glow = 1.0 - d * d;
+      gl_FragColor = vec4(0.95, 0.9, 1.0, glow * vAlpha);
+    }
+  `,
+  transparent: true,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+const dustPoints = new THREE.Points(dustGeo, dustMat);
+scene.add(dustPoints);
+
+// ─── Ambient sound (Web Audio API) ───
+let audioStarted = false;
+let audioCtx, windGain, birdInterval;
+
+function startAmbientAudio() {
+  if (audioStarted) return;
+  audioStarted = true;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+  // Soft wind — filtered noise
+  const bufferSize = 2 * audioCtx.sampleRate;
+  const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+  const output = noiseBuffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) output[i] = Math.random() * 2 - 1;
+
+  const windSource = audioCtx.createBufferSource();
+  windSource.buffer = noiseBuffer;
+  windSource.loop = true;
+
+  const windFilter = audioCtx.createBiquadFilter();
+  windFilter.type = 'lowpass';
+  windFilter.frequency.value = 200;
+  windFilter.Q.value = 0.5;
+
+  windGain = audioCtx.createGain();
+  windGain.gain.value = 0.015;
+
+  windSource.connect(windFilter);
+  windFilter.connect(windGain);
+  windGain.connect(audioCtx.destination);
+  windSource.start();
+
+  // Wind chime (fūrin) — gentle glass bell tones
+  function windChime() {
+    // Pentatonic notes for Japanese feel
+    const notes = [523, 587, 698, 784, 1047, 1175];
+    const freq = notes[Math.floor(Math.random() * notes.length)];
+    const osc = audioCtx.createOscillator();
+    const chimeGain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.98, audioCtx.currentTime + 0.8);
+    chimeGain.gain.setValueAtTime(0, audioCtx.currentTime);
+    chimeGain.gain.linearRampToValueAtTime(0.015, audioCtx.currentTime + 0.01);
+    chimeGain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 1.2);
+    osc.connect(chimeGain);
+    chimeGain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 1.3);
+    // Sometimes a second harmonic
+    if (Math.random() > 0.6) {
+      setTimeout(() => {
+        const osc2 = audioCtx.createOscillator();
+        const g2 = audioCtx.createGain();
+        osc2.type = 'sine';
+        osc2.frequency.setValueAtTime(freq * 1.5, audioCtx.currentTime);
+        osc2.frequency.exponentialRampToValueAtTime(freq * 1.48, audioCtx.currentTime + 0.6);
+        g2.gain.setValueAtTime(0.008, audioCtx.currentTime);
+        g2.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.8);
+        osc2.connect(g2);
+        g2.connect(audioCtx.destination);
+        osc2.start();
+        osc2.stop(audioCtx.currentTime + 0.9);
+      }, 200 + Math.random() * 150);
+    }
+  }
+
+  // Random wind chimes every 4-10 seconds
+  function scheduleChime() {
+    windChime();
+    birdInterval = setTimeout(scheduleChime, 4000 + Math.random() * 6000);
+  }
+  setTimeout(scheduleChime, 1500);
+
+  // Soft water/stream trickle — higher filtered noise
+  const streamSource = audioCtx.createBufferSource();
+  streamSource.buffer = noiseBuffer;
+  streamSource.loop = true;
+  const streamFilter = audioCtx.createBiquadFilter();
+  streamFilter.type = 'bandpass';
+  streamFilter.frequency.value = 3000;
+  streamFilter.Q.value = 2;
+  const streamGain = audioCtx.createGain();
+  streamGain.gain.value = 0.006;
+  streamSource.connect(streamFilter);
+  streamFilter.connect(streamGain);
+  streamGain.connect(audioCtx.destination);
+  streamSource.start();
+}
+
+// Start audio on first interaction
+document.addEventListener('keydown', startAmbientAudio, { once: true });
+document.addEventListener('click', startAmbientAudio, { once: true });
+
+// ─── Bumper hit sound ───
+function playBumperSound(pitch) {
+  if (!audioCtx) return;
+  // Temple bell — low resonant tone
+  const osc = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(220 * pitch, audioCtx.currentTime);
+  osc.frequency.exponentialRampToValueAtTime(180 * pitch, audioCtx.currentTime + 0.5);
+  g.gain.setValueAtTime(0.06, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.6);
+  osc.connect(g);
+  g.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + 0.7);
+  // High harmonic — bell overtone
+  const chime = audioCtx.createOscillator();
+  const cg = audioCtx.createGain();
+  chime.type = 'sine';
+  chime.frequency.value = 1200 * pitch + Math.random() * 300;
+  cg.gain.setValueAtTime(0.02, audioCtx.currentTime);
+  cg.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.8);
+  chime.connect(cg);
+  cg.connect(audioCtx.destination);
+  chime.start();
+  chime.stop(audioCtx.currentTime + 0.9);
+}
+
+function playFlipperSound() {
+  if (!audioCtx) return;
+  const osc = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  osc.type = 'square';
+  osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+  osc.frequency.exponentialRampToValueAtTime(80, audioCtx.currentTime + 0.06);
+  g.gain.setValueAtTime(0.04, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.08);
+  osc.connect(g);
+  g.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + 0.1);
+}
+
+// ─── Volumetric light rays — cone beams with custom shader ───
+const lightRays = [];
+
+const rayShaderVert = `
+  varying vec2 vUv;
+  varying vec3 vWorldPos;
+  void main() {
+    vUv = uv;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+const rayShaderFrag = `
+  precision highp float;
+  varying vec2 vUv;
+  varying vec3 vWorldPos;
+  uniform float u_time;
+  uniform float u_phase;
+  uniform vec3 u_color;
+
+  float rand(vec2 co) {
+    return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
+  }
+  float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(rand(i), rand(i + vec2(1,0)), f.x),
+      mix(rand(i + vec2(0,1)), rand(i + vec2(1,1)), f.x),
+      f.y
+    );
+  }
+
+  void main() {
+    // ── Beam shape — noise-distorted edges ──
+    float centerDist = abs(vUv.x - 0.5);
+    float beamWidth = mix(0.12, 0.45, vUv.y);
+
+    // Edge distortion — noise warps the boundary like heat haze
+    float edgeWarp1 = noise(vec2(vUv.y * 20.0 - u_time * 0.4, u_phase)) * 0.06;
+    float edgeWarp2 = noise(vec2(vUv.y * 40.0 + u_time * 0.6, u_phase * 3.0 + 5.0)) * 0.03;
+    float edgeWarp3 = noise(vec2(vUv.y * 80.0 - u_time * 1.2, u_phase * 7.0)) * 0.015;
+    float warpedWidth = beamWidth + edgeWarp1 + edgeWarp2 + edgeWarp3;
+
+    float beam = 1.0 - smoothstep(warpedWidth * 0.4, warpedWidth, centerDist);
+
+    // Soft vertical falloff
+    float vertFade = sin(vUv.y * 3.14159) * 0.8 + 0.2;
+
+    // ── Dust/noise inside beam ──
+    float dust1 = noise(vec2(vUv.x * 8.0, vUv.y * 12.0 - u_time * 0.15 + u_phase));
+    float dust2 = noise(vec2(vUv.x * 15.0 + 5.0, vUv.y * 20.0 - u_time * 0.25 + u_phase * 2.0));
+    float dust3 = noise(vec2(vUv.x * 3.0 + u_time * 0.05, vUv.y * 5.0 - u_time * 0.08));
+    float dust = dust1 * 0.5 + dust2 * 0.3 + dust3 * 0.2;
+    dust = pow(dust, 0.8);
+
+    // ── Flickering — canopy sway ──
+    float flicker = 0.7 + 0.3 * sin(u_time * 0.8 + u_phase * 3.0)
+                        * sin(u_time * 1.3 + u_phase * 1.7);
+
+    // ── Edge shimmer — multi-layered ──
+    // How close to the edge (0 = center, 1 = edge)
+    float edgeProximity = smoothstep(warpedWidth * 0.25, warpedWidth, centerDist);
+
+    // Layered shimmer waves at different frequencies
+    float shimmer1 = sin(vUv.y * 40.0 + u_time * 3.0 + u_phase) * 0.5 + 0.5;
+    float shimmer2 = sin(vUv.y * 75.0 - u_time * 4.5 + u_phase * 2.3) * 0.5 + 0.5;
+    float shimmer3 = sin(vUv.y * 120.0 + u_time * 6.0 + u_phase * 5.1) * 0.5 + 0.5;
+
+    // Noise-modulated shimmer — breaks up regularity
+    float shimmerNoise = noise(vec2(vUv.y * 50.0 + u_time * 1.5, centerDist * 10.0 + u_phase));
+    float shimmerMask = shimmer1 * 0.4 + shimmer2 * 0.35 + shimmer3 * 0.25;
+    shimmerMask *= shimmerNoise;
+
+    // Sparkle — bright pinpoints along the edge that catch light
+    float sparkleNoise = noise(vec2(vUv.y * 200.0 + u_time * 8.0, vUv.x * 100.0 + u_phase * 10.0));
+    float sparkle = pow(sparkleNoise, 8.0) * 3.0; // very sharp peaks = sparkles
+    sparkle *= edgeProximity; // only near edges
+
+    // Combine edge effects
+    float edgeGlow = edgeProximity * shimmerMask * 1.8;
+    float edgeShimmer = 1.0 + edgeGlow + sparkle;
+
+    // ── Caustic patterns — light refracting through leaves ──
+    float caustic1 = noise(vec2(vUv.x * 12.0 + u_time * 0.3, vUv.y * 10.0 - u_time * 0.2));
+    float caustic2 = noise(vec2(vUv.x * 18.0 - u_time * 0.4, vUv.y * 15.0 + u_time * 0.15));
+    float caustic = pow(abs(caustic1 - caustic2), 0.6) * 0.4;
+
+    float alpha = beam * vertFade * dust * flicker * edgeShimmer * 0.12 + beam * caustic * 0.03;
+
+    // Color — sparkles are whiter, edges shimmer with rainbow hints
+    vec3 col = mix(u_color, vec3(1.0, 1.0, 0.95), dust * 0.3 + caustic * 0.2);
+    // Subtle prismatic color on sparkles
+    vec3 prism = vec3(
+      0.5 + 0.5 * sin(vUv.y * 60.0 + u_time * 2.0),
+      0.5 + 0.5 * sin(vUv.y * 60.0 + u_time * 2.0 + 2.094),
+      0.5 + 0.5 * sin(vUv.y * 60.0 + u_time * 2.0 + 4.189)
+    );
+    col += prism * sparkle * 0.15;
+    // Edge glow — cool moonlight shimmer
+    col += vec3(0.05, 0.08, 0.15) * edgeGlow;
+
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+// Create 5 light beams at different positions and angles
+const rayConfigs = [
+  { x: 60,  angle: -0.08, width: 50, height: H * 0.7, color: [0.7, 0.75, 1.0] },
+  { x: 150, angle: 0.03,  width: 65, height: H * 0.8, color: [0.75, 0.78, 1.0] },
+  { x: 240, angle: -0.04, width: 45, height: H * 0.65, color: [0.72, 0.76, 1.0] },
+  { x: 310, angle: 0.06,  width: 55, height: H * 0.75, color: [0.7, 0.74, 0.95] },
+  { x: 190, angle: -0.02, width: 35, height: H * 0.5, color: [0.8, 0.82, 1.0] },
+];
+
+rayConfigs.forEach((cfg, i) => {
+  const rayGeo = new THREE.PlaneGeometry(cfg.width, cfg.height, 1, 20);
+  const rayMat = new THREE.ShaderMaterial({
+    uniforms: {
+      u_time: { value: 0 },
+      u_phase: { value: i * 1.7 },
+      u_color: { value: new THREE.Vector3(...cfg.color) },
+    },
+    vertexShader: rayShaderVert,
+    fragmentShader: rayShaderFrag,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  const ray = new THREE.Mesh(rayGeo, rayMat);
+  ray.position.set(cfg.x, H * 0.35, 45);
+  ray.rotation.x = 0.2;
+  ray.rotation.z = cfg.angle;
+  scene.add(ray);
+
+  // Bright spot on the ground where beam hits
+  const spotGeo = new THREE.CircleGeometry(cfg.width * 0.4, 16);
+  const spotMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(...cfg.color),
+    transparent: true,
+    opacity: 0.04,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const spot = new THREE.Mesh(spotGeo, spotMat);
+  spot.position.set(cfg.x + Math.sin(cfg.angle) * 40, H * 0.55, -3);
+  spot.rotation.x = -Math.PI / 2 + 0.3;
+  scene.add(spot);
+
+  lightRays.push({
+    mesh: ray,
+    spot,
+    mat: rayMat,
+    spotMat,
+    baseX: cfg.x,
+    phase: i * 1.7,
+  });
+});
+
+// ─── Ball — silver marble ───
+const ballGroup = new THREE.Group();
+scene.add(ballGroup);
+
+function buildMarbleMesh() {
+  const g = new THREE.Group();
+
+  // Main silver sphere — highly reflective
+  const bodyGeo = new THREE.SphereGeometry(10, 32, 24);
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0xc0c4cc,
+    roughness: 0.12,
+    metalness: 0.85,
+    envMapIntensity: 1.0,
+  });
+  const body = new THREE.Mesh(bodyGeo, bodyMat);
+  body.castShadow = true;
+  g.add(body);
+
+  // Subtle swirl veining — darker ring
+  const veinGeo = new THREE.TorusGeometry(7, 0.6, 8, 32);
+  const veinMat = new THREE.MeshStandardMaterial({
+    color: 0x8088a0,
+    roughness: 0.2,
+    metalness: 0.9,
+    transparent: true,
+    opacity: 0.4,
+  });
+  const vein = new THREE.Mesh(veinGeo, veinMat);
+  vein.rotation.x = 0.6;
+  vein.rotation.y = 0.3;
+  g.add(vein);
+
+  // Second vein ring at different angle
+  const vein2 = new THREE.Mesh(veinGeo, veinMat);
+  vein2.rotation.x = -0.4;
+  vein2.rotation.z = 1.2;
+  g.add(vein2);
+
+  // Bright specular highlight spot
+  const highlightGeo = new THREE.SphereGeometry(3, 12, 8);
+  const highlightMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.15,
+    transparent: true,
+    opacity: 0.3,
+    roughness: 0,
+    metalness: 1,
+  });
+  const highlight = new THREE.Mesh(highlightGeo, highlightMat);
+  highlight.position.set(-3, -4, 7);
+  highlight.scale.set(1, 0.6, 0.3);
+  g.add(highlight);
+
+  // Cool reflection light
+  const bLight = new THREE.PointLight(0xc0c8e0, 0.4, 40, 2);
+  bLight.position.z = 10;
+  g.add(bLight);
+
+  return g;
+}
+
+const marbleMesh = buildMarbleMesh();
+ballGroup.add(marbleMesh);
+
+// ─── Build 3D scene from physics data ───
+
+// Physics objects (same as before)
+let score = 0, balls = 3, gameOver = false, launched = false;
+let plungerPower = 0, plungerCharging = false;
+const ball = { x: W - 22, y: H - 60, vx: 0, vy: 0, r: 10, active: false };
+const GRAVITY = 0.15, FRICTION = 0.999, BOUNCE = 0.95;
+
+const flippers = [
+  { x: 130, y: H - 80, angle: 0.4, targetAngle: 0.4, length: 60, side: 'left' },
+  { x: W - 130, y: H - 80, angle: Math.PI - 0.4, targetAngle: Math.PI - 0.4, length: 60, side: 'right' }
+];
+
+const bumpers = [
+  { x: 120, y: 200, r: 25, score: 100, hit: 0 },
+  { x: W - 120, y: 200, r: 25, score: 100, hit: 0 },
+  { x: W / 2, y: 160, r: 25, score: 100, hit: 0 },
+  { x: W / 2 - 50, y: 300, r: 20, score: 50, hit: 0 },
+  { x: W / 2 + 50, y: 300, r: 20, score: 50, hit: 0 },
+  { x: W / 2, y: 260, r: 20, score: 75, hit: 0 },
+];
+
+const slings = [
+  { x1: 60, y1: H - 180, x2: 60, y2: H - 100, x3: 110, y3: H - 100, hit: 0 },
+  { x1: W - 60, y1: H - 180, x2: W - 60, y2: H - 100, x3: W - 110, y3: H - 100, hit: 0 },
+];
+
+const targets = [];
+for (let i = 0; i < 4; i++) {
+  targets.push({ x: 100 + i * 60, y: 90, w: 20, h: 8, lit: false, score: 200 });
+}
+
+function arcWall(cx, cy, r, startAngle, endAngle, steps) {
+  const segs = [];
+  for (let i = 0; i < steps; i++) {
+    const a1 = startAngle + (endAngle - startAngle) * (i / steps);
+    const a2 = startAngle + (endAngle - startAngle) * ((i + 1) / steps);
+    segs.push({ x1: cx + Math.cos(a1) * r, y1: cy + Math.sin(a1) * r, x2: cx + Math.cos(a2) * r, y2: cy + Math.sin(a2) * r });
+  }
+  return segs;
+}
+
+const walls = [
+  { x1: 10, y1: 50, x2: 10, y2: H - 180 },
+  { x1: 10, y1: H - 180, x2: 60, y2: H - 180 },
+  { x1: 110, y1: H - 100, x2: 110, y2: H - 60 },
+  { x1: 110, y1: H - 60, x2: 90, y2: H - 10 },
+  { x1: W - 35, y1: 130, x2: W - 35, y2: H - 180 },
+  { x1: W - 35, y1: H - 180, x2: W - 60, y2: H - 180 },
+  { x1: W - 110, y1: H - 100, x2: W - 110, y2: H - 60 },
+  { x1: W - 110, y1: H - 60, x2: W - 90, y2: H - 10 },
+  { x1: 50, y1: 10, x2: W - 50, y2: 10 },
+  { x1: W - 10, y1: 50, x2: W - 10, y2: H },
+  ...arcWall(50, 50, 40, Math.PI, Math.PI * 1.5, 10),
+  ...arcWall(W - 50, 50, 40, -Math.PI * 0.5, 0, 10),
+];
+
+// Build 3D walls
+walls.forEach(w => createWall(w.x1, w.y1, w.x2, w.y2));
+
+// Build 3D bumpers
+bumpers.forEach(b => createMushroomBumper(b.x, b.y, b.r));
+
+// Build 3D slingshots
+const slingMeshes = slings.map(s => createSlingshot(s.x1, s.y1, s.x2, s.y2, s.x3, s.y3));
+
+// Build 3D flippers
+const flipperGroups = flippers.map(f => createFlipper(f.x, f.y));
+
+// Build 3D targets
+const targetMeshes = targets.map(t => createTarget(t.x, t.y));
+
+// ─── Forest sanctuary environment ───
+
+// Trees around the edges
+function createTree(x, y, scale) {
+  const g = new THREE.Group();
+  g.position.set(x, y, 0);
+  g.scale.setScalar(scale);
+
+  // Dark trunk — sakura bark
+  const trunkGeo = new THREE.CylinderGeometry(3, 5, 40, 6);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3a2a20, roughness: 0.8 });
+  const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+  trunk.rotation.x = Math.PI / 2;
+  trunk.position.z = 20;
+  trunk.castShadow = true;
+  g.add(trunk);
+
+  // Sakura blossom canopy layers
+  const foliageColors = [0xe8a0b0, 0xf0b8c4, 0xf5c8d4];
+  for (let i = 0; i < 3; i++) {
+    const fGeo = new THREE.SphereGeometry(18 - i * 4, 8, 6);
+    const fMat = new THREE.MeshStandardMaterial({
+      color: foliageColors[i],
+      roughness: 0.7,
+      metalness: 0,
+      emissive: foliageColors[i],
+      emissiveIntensity: 0.05,
+    });
+    const foliage = new THREE.Mesh(fGeo, fMat);
+    foliage.position.z = 35 + i * 12;
+    foliage.scale.set(1, 1, 0.8);
+    foliage.castShadow = true;
+    g.add(foliage);
+  }
+
+  scene.add(g);
+  return g;
+}
+
+// Place trees around the table edges
+const trees = [];
+// Left side
+trees.push(createTree(-30, 100, 1.2));
+trees.push(createTree(-25, 300, 0.9));
+trees.push(createTree(-35, 500, 1.1));
+// Right side
+trees.push(createTree(W + 30, 150, 1.0));
+trees.push(createTree(W + 25, 400, 1.3));
+trees.push(createTree(W + 35, 600, 0.8));
+// Top
+trees.push(createTree(80, -30, 1.1));
+trees.push(createTree(200, -40, 1.4));
+trees.push(createTree(320, -25, 0.9));
+// Bottom corners
+trees.push(createTree(-20, H + 20, 0.7));
+trees.push(createTree(W + 20, H + 20, 0.8));
+
+// Small rocks scattered on table
+function createRock(x, y, s) {
+  const geo = new THREE.DodecahedronGeometry(s, 0);
+  const mat = new THREE.MeshStandardMaterial({ color: 0x5a5a60, roughness: 0.95, metalness: 0.02 });
+  const rock = new THREE.Mesh(geo, mat);
+  rock.position.set(x, y, s * 0.4);
+  rock.rotation.set(Math.random(), Math.random(), Math.random());
+  rock.scale.set(1, 0.8, 0.6);
+  rock.castShadow = true;
+  rock.receiveShadow = true;
+  scene.add(rock);
+}
+createRock(30, 130, 4);
+createRock(W - 45, 350, 3);
+createRock(50, 450, 3.5);
+createRock(W - 55, 480, 2.5);
+createRock(180, 400, 2);
+
+// Tiny flowers on table
+function createTinyFlower(x, y) {
+  const g = new THREE.Group();
+  g.position.set(x, y, 1);
+  const stemGeo = new THREE.CylinderGeometry(0.3, 0.3, 6, 4);
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0x3a2a20, roughness: 0.8 });
+  const stem = new THREE.Mesh(stemGeo, stemMat);
+  stem.rotation.x = Math.PI / 2;
+  stem.position.z = 3;
+  g.add(stem);
+  const petalColors = [0xf0a0b0, 0xf5b8c4, 0xf0c0c8, 0xffd0d8];
+  const color = petalColors[Math.floor(Math.random() * petalColors.length)];
+  for (let i = 0; i < 4; i++) {
+    const pGeo = new THREE.SphereGeometry(2, 6, 4);
+    const pMat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, emissive: color, emissiveIntensity: 0.05 });
+    const petal = new THREE.Mesh(pGeo, pMat);
+    const a = (i / 4) * Math.PI * 2;
+    petal.position.set(Math.cos(a) * 1.5, Math.sin(a) * 1.5, 6.5);
+    petal.scale.set(1, 0.6, 0.3);
+    g.add(petal);
+  }
+  const cGeo = new THREE.SphereGeometry(1, 6, 4);
+  const cMat = new THREE.MeshStandardMaterial({ color: 0xf0d060, roughness: 0.5 });
+  const center = new THREE.Mesh(cGeo, cMat);
+  center.position.z = 6.5;
+  center.scale.z = 0.4;
+  g.add(center);
+  scene.add(g);
+  return g;
+}
+const tinyFlowers = [];
+const flowerSpots = [[25, 160], [45, 380], [W - 50, 150], [W - 45, 420], [150, 500], [250, 480], [180, 130], [W - 70, 550]];
+flowerSpots.forEach(([x, y]) => tinyFlowers.push(createTinyFlower(x, y)));
+
+// Plunger lane 3D
+const plungerLaneGeo = new THREE.BoxGeometry(25, H - 10, 12);
+const plungerLaneMat = new THREE.MeshStandardMaterial({ color: 0x15152a, roughness: 0.85, transparent: true, opacity: 0.4 });
+const plungerLane = new THREE.Mesh(plungerLaneGeo, plungerLaneMat);
+plungerLane.position.set(W - 22, H / 2, 0);
+scene.add(plungerLane);
+
+// Plunger peg 3D
+const plungerGeo = new THREE.CylinderGeometry(6, 8, 18, 8);
+const plungerMat = new THREE.MeshStandardMaterial({ color: 0x5a3a2a, roughness: 0.5, metalness: 0.1 });
+const plungerMesh = new THREE.Mesh(plungerGeo, plungerMat);
+plungerMesh.rotation.x = Math.PI / 2;
+plungerMesh.position.set(W - 22, H - 40, 6);
+plungerMesh.castShadow = true;
+scene.add(plungerMesh);
+
+// ─── Input ───
 const keys = {};
 document.addEventListener('keydown', e => {
+  if (!keys[e.code] && (e.code === 'KeyZ' || e.code === 'ArrowLeft' || e.code === 'KeyX' || e.code === 'ArrowRight')) {
+    playFlipperSound();
+  }
   keys[e.code] = true;
   if (e.code === 'Space') {
     e.preventDefault();
-    if (gameOver) {
-      resetGame();
-    } else if (!ball.active) {
-      plungerCharging = true;
-    }
+    if (gameOver) resetGame();
+    else if (!ball.active) plungerCharging = true;
   }
 });
 document.addEventListener('keyup', e => {
   keys[e.code] = false;
-  if (e.code === 'Space' && plungerCharging) {
-    launchBall();
-    plungerCharging = false;
-  }
+  if (e.code === 'Space' && plungerCharging) { launchBall(); plungerCharging = false; }
 });
 
 function resetGame() {
-  score = 0;
-  balls = 3;
-  gameOver = false;
-  launched = false;
+  score = 0; balls = 3; gameOver = false; launched = false;
+  scoreEl.textContent = 'SCORE: 0';
+  ballEl.textContent = 'BALLS: 3';
   targets.forEach(t => t.lit = false);
+  targetMeshes.forEach(tm => { tm.bodyMat.color.setHex(0xc02040); tm.bodyMat.emissiveIntensity = 0.1; });
   resetBall();
-  setMessage([{ text: 'PINBALL' }, { text: 'PRESS SPACE TO LAUNCH', size: 14 }]);
+  setMessage([{ text: '花月 KAGETSU' }, { text: 'PRESS SPACE TO LAUNCH', size: 14 }]);
 }
 
 function resetBall() {
-  ball.x = W - 22;
-  ball.y = H - 60;
-  ball.vx = 0;
-  ball.vy = 0;
+  ball.x = W - 22; ball.y = H - 60;
+  ball.vx = 0; ball.vy = 0;
   ball.active = false;
-  plungerPower = 0;
-  launched = false;
+  plungerPower = 0; launched = false;
 }
 
 function launchBall() {
   if (ball.active || gameOver) return;
-  ball.active = true;
-  launched = true;
+  ball.active = true; launched = true;
   ball.vy = -plungerPower * 0.15 - 8;
   ball.vx = -0.5;
   clearMessage();
 }
 
-// Collision helpers
+function addScore(pts) {
+  score += pts;
+  scoreEl.textContent = 'SCORE: ' + score;
+  if (score > highScore) hiEl.textContent = 'HI: ' + score;
+}
+
+// ─── Collision ───
+const _colResult = { nx: 0, ny: 0, overlap: 0 };
 function circleLineCollision(cx, cy, r, x1, y1, x2, y2) {
   const dx = x2 - x1, dy = y2 - y1;
   const len2 = dx * dx + dy * dy;
@@ -243,39 +1313,32 @@ function circleLineCollision(cx, cy, r, x1, y1, x2, y2) {
   t = Math.max(0, Math.min(1, t));
   const nearX = x1 + t * dx, nearY = y1 + t * dy;
   const distX = cx - nearX, distY = cy - nearY;
-  const dist = Math.sqrt(distX * distX + distY * distY);
-  if (dist < r) {
-    const nx = distX / dist, ny = distY / dist;
-    const overlap = r - dist;
-    return { nx, ny, overlap };
+  const dist2 = distX * distX + distY * distY;
+  if (dist2 < r * r) {
+    const dist = Math.sqrt(dist2);
+    _colResult.nx = distX / dist;
+    _colResult.ny = distY / dist;
+    _colResult.overlap = r - dist;
+    return _colResult;
   }
   return null;
 }
 
-function addScore(pts) {
-  score += pts;
-  scoreEl.textContent = 'SCORE: ' + score;
-}
+// ─── Game loop ───
+const clock = new THREE.Clock();
 
-// Game loop
 function update() {
-  // Plunger charge
   if (plungerCharging && !ball.active) {
     plungerPower = Math.min(plungerPower + 2, 100);
   }
 
-  // Flipper control
+  // Flippers
   flippers[0].targetAngle = keys['KeyZ'] || keys['ArrowLeft'] ? -0.5 : 0.4;
   flippers[1].targetAngle = keys['KeyX'] || keys['ArrowRight'] ? Math.PI + 0.5 : Math.PI - 0.4;
-
-  for (const f of flippers) {
-    const diff = f.targetAngle - f.angle;
-    f.angle += diff * 0.3;
-  }
+  for (const f of flippers) { f.angle += (f.targetAngle - f.angle) * 0.3; }
 
   if (!ball.active) return;
 
-  // Physics
   ball.vy += GRAVITY;
   ball.vx *= FRICTION;
   ball.vy *= FRICTION;
@@ -294,13 +1357,13 @@ function update() {
     }
   }
 
-  // Canvas bounds (left/right/top)
+  // Bounds
   if (ball.x - ball.r < 0) { ball.x = ball.r; ball.vx = Math.abs(ball.vx) * BOUNCE; }
   if (ball.x + ball.r > W) { ball.x = W - ball.r; ball.vx = -Math.abs(ball.vx) * BOUNCE; }
   if (ball.y - ball.r < 0) { ball.y = ball.r; ball.vy = Math.abs(ball.vy) * BOUNCE; }
 
-  // Bumper collisions
-  for (const b of bumpers) {
+  // Bumpers
+  bumpers.forEach((b, i) => {
     const dx = ball.x - b.x, dy = ball.y - b.y;
     const dist = Math.sqrt(dx * dx + dy * dy);
     const minDist = ball.r + b.r;
@@ -309,15 +1372,15 @@ function update() {
       ball.x = b.x + nx * minDist;
       ball.y = b.y + ny * minDist;
       const speed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
-      const pushSpeed = Math.max(speed, 5);
-      ball.vx = nx * pushSpeed;
-      ball.vy = ny * pushSpeed;
-      b.hit = 10;
+      ball.vx = nx * Math.max(speed, 5);
+      ball.vy = ny * Math.max(speed, 5);
+      b.hit = 12;
       addScore(b.score);
+      playBumperSound(0.8 + i * 0.15);
     }
-  }
+  });
 
-  // Flipper collisions
+  // Flippers
   for (const f of flippers) {
     const endX = f.x + Math.cos(f.angle) * f.length;
     const endY = f.y + Math.sin(f.angle) * f.length;
@@ -328,22 +1391,19 @@ function update() {
       const dot = ball.vx * col.nx + ball.vy * col.ny;
       ball.vx -= 2 * dot * col.nx;
       ball.vy -= 2 * dot * col.ny;
-      // Add flipper motion
       const angVel = (f.targetAngle - f.angle) * 0.3;
       const hitDist = Math.sqrt((ball.x - f.x) ** 2 + (ball.y - f.y) ** 2);
       ball.vx += -Math.sin(f.angle) * angVel * hitDist * 0.15;
       ball.vy += Math.cos(f.angle) * angVel * hitDist * 0.15;
-      // Minimum upward velocity on active flip
       if ((f.side === 'left' && (keys['KeyZ'] || keys['ArrowLeft'])) ||
           (f.side === 'right' && (keys['KeyX'] || keys['ArrowRight']))) {
-        const upForce = -6;
-        if (ball.vy > upForce) ball.vy = upForce;
+        if (ball.vy > -6) ball.vy = -6;
       }
     }
   }
 
-  // Target collisions
-  for (const t of targets) {
+  // Targets
+  targets.forEach((t, i) => {
     if (!t.lit &&
       ball.x > t.x - t.w / 2 - ball.r && ball.x < t.x + t.w / 2 + ball.r &&
       ball.y > t.y - t.h / 2 - ball.r && ball.y < t.y + t.h / 2 + ball.r) {
@@ -352,43 +1412,45 @@ function update() {
       if (targets.every(t => t.lit)) {
         addScore(1000);
         targets.forEach(t => t.lit = false);
+        targetMeshes.forEach(tm => { tm.bodyMat.color.setHex(0xc02040); tm.bodyMat.emissiveIntensity = 0.1; });
       }
+    }
+  });
+
+  // Slingshots
+  for (let si = 0; si < slings.length; si++) {
+    const s = slings[si];
+    const col = circleLineCollision(ball.x, ball.y, ball.r, s.x1, s.y1, s.x2, s.y2)
+             || circleLineCollision(ball.x, ball.y, ball.r, s.x2, s.y2, s.x3, s.y3)
+             || circleLineCollision(ball.x, ball.y, ball.r, s.x3, s.y3, s.x1, s.y1);
+    if (col) {
+      ball.x += col.nx * col.overlap;
+      ball.y += col.ny * col.overlap;
+      const speed = Math.sqrt(ball.vx ** 2 + ball.vy ** 2);
+      ball.vx = col.nx * Math.max(speed, 5);
+      ball.vy = col.ny * Math.max(speed, 5);
+      s.hit = 10;
+      addScore(25);
     }
   }
 
-  // Slingshot collisions
-  for (const s of slings) {
-    const sides = [
-      [s.x1, s.y1, s.x2, s.y2],
-      [s.x2, s.y2, s.x3, s.y3],
-      [s.x3, s.y3, s.x1, s.y1],
-    ];
-    for (const [x1, y1, x2, y2] of sides) {
-      const col = circleLineCollision(ball.x, ball.y, ball.r, x1, y1, x2, y2);
-      if (col) {
-        ball.x += col.nx * col.overlap;
-        ball.y += col.ny * col.overlap;
-        const speed = Math.sqrt(ball.vx ** 2 + ball.vy ** 2);
-        ball.vx = col.nx * Math.max(speed, 5);
-        ball.vy = col.ny * Math.max(speed, 5);
-        s.hit = 8;
-        addScore(25);
-        break;
-      }
-    }
-  }
-
-  // Ball drain
+  // Drain
   if (ball.y - ball.r > H) {
     balls--;
     ballEl.textContent = 'BALLS: ' + balls;
     if (balls <= 0) {
       gameOver = true;
-      setMessage([
-        { text: 'GAME OVER' },
-        { text: 'SCORE: ' + score, size: 16 },
-        { text: 'PRESS SPACE', size: 14 }
-      ]);
+      const isNewHi = score > 0 && (leaderboard.length < 10 || score > leaderboard[leaderboard.length - 1]);
+      saveScore(score);
+      const lines = [{ text: 'GAME OVER' }, { text: 'SCORE: ' + score, size: 16 }];
+      if (isNewHi && score >= leaderboard[0]) lines.push({ text: 'NEW HIGH SCORE!', size: 14 });
+      lines.push({ text: '' }, { text: '— TOP 10 —', size: 14 });
+      leaderboard.forEach((s, i) => {
+        const marker = (s === score && isNewHi) ? ' \u2190' : '';
+        lines.push({ text: (i + 1) + '. ' + s + marker, size: 12 });
+      });
+      lines.push({ text: '' }, { text: 'PRESS SPACE', size: 14 });
+      setMessage(lines);
     } else {
       resetBall();
       setMessage([{ text: 'PRESS SPACE TO LAUNCH', size: 14 }]);
@@ -396,251 +1458,232 @@ function update() {
   }
 }
 
-function draw() {
-  // Background
-  const grad = ctx.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0, '#1a0a2e');
-  grad.addColorStop(0.5, '#16213e');
-  grad.addColorStop(1, '#0f3460');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, W, H);
+// ─── Cinematic camera system ───
+// Default (idle) position — wide overhead view
+const camDefault = {
+  pos: new THREE.Vector3(W / 2, -180, 620),
+  lookAt: new THREE.Vector3(W / 2, H / 2 - 40, 0),
+};
+// Current smoothed camera state
+const camCurrent = {
+  pos: camDefault.pos.clone(),
+  lookAt: camDefault.lookAt.clone(),
+};
+const camTarget = {
+  pos: camDefault.pos.clone(),
+  lookAt: camDefault.lookAt.clone(),
+};
 
-  // Grid lines for table feel
-  ctx.strokeStyle = 'rgba(100, 100, 255, 0.05)';
-  ctx.lineWidth = 1;
-  for (let y = 0; y < H; y += 30) {
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+// Ball speed tracking for camera intensity
+let ballSpeed = 0;
+let lastBumperHitTime = 0;
+
+function updateCamera(elapsed) {
+  if (ball.active) {
+    ballSpeed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+
+    // Camera follows ball — closer when ball is near bottom, more overhead at top
+    const yNorm = ball.y / H; // 0 = top, 1 = bottom
+    const followIntensity = 0.6; // how much camera tracks ball vs stays centered
+
+    // Dynamic FOV-like zoom via camera Z position
+    const baseZ = 480;
+    const zoomIn = Math.min(ballSpeed * 3, 80); // zoom in when fast
+    const camZ = baseZ - zoomIn + Math.sin(elapsed * 0.3) * 10;
+
+    // Camera offset — swings slightly to opposite side of ball for drama
+    const ballCenterX = ball.x - W / 2;
+    const camOffsetX = -ballCenterX * 0.15;
+
+    // Camera tilts forward more when ball is high on table
+    const camY = -120 - (1 - yNorm) * 80;
+
+    camTarget.pos.set(
+      W / 2 + camOffsetX + Math.sin(elapsed * 0.5) * 8,
+      camY,
+      camZ
+    );
+
+    // Look slightly ahead of ball based on velocity
+    camTarget.lookAt.set(
+      ball.x * followIntensity + W / 2 * (1 - followIntensity) + ball.vx * 5,
+      ball.y * followIntensity + H / 2 * (1 - followIntensity) + ball.vy * 5,
+      0
+    );
+
+    // Quick zoom on bumper hits
+    const timeSinceHit = elapsed - lastBumperHitTime;
+    if (timeSinceHit < 0.3) {
+      const shake = (0.3 - timeSinceHit) * 15;
+      camTarget.pos.x += Math.sin(elapsed * 40) * shake;
+      camTarget.pos.y += Math.cos(elapsed * 35) * shake;
+      camTarget.pos.z -= 30 * (0.3 - timeSinceHit);
+    }
+
+  } else {
+    // Idle — gentle orbit around table
+    camTarget.pos.set(
+      W / 2 + Math.sin(elapsed * 0.15) * 30,
+      -180 + Math.cos(elapsed * 0.1) * 15,
+      620 + Math.sin(elapsed * 0.08) * 20
+    );
+    camTarget.lookAt.set(
+      W / 2 + Math.sin(elapsed * 0.2) * 10,
+      H / 2 - 40,
+      0
+    );
   }
 
-  // Walls
-  ctx.strokeStyle = 'rgba(150, 120, 255, 0.6)';
-  ctx.lineWidth = 3;
-  ctx.shadowColor = 'rgba(150, 120, 255, 0.4)';
-  ctx.shadowBlur = 8;
-  for (const w of walls) {
-    ctx.beginPath();
-    ctx.moveTo(w.x1, w.y1);
-    ctx.lineTo(w.x2, w.y2);
-    ctx.stroke();
-  }
-  ctx.shadowBlur = 0;
+  // Smooth lerp — cinematic lag
+  const lerpSpeed = ball.active ? 0.04 : 0.02;
+  camCurrent.pos.lerp(camTarget.pos, lerpSpeed);
+  camCurrent.lookAt.lerp(camTarget.lookAt, lerpSpeed);
 
-  // Slingshots
-  for (const s of slings) {
-    const glow = s.hit > 0;
-    ctx.fillStyle = glow ? 'rgba(255, 100, 200, 0.4)' : 'rgba(100, 50, 150, 0.3)';
-    ctx.strokeStyle = glow ? '#ff64c8' : 'rgba(150, 100, 255, 0.5)';
-    ctx.lineWidth = 2;
-    ctx.shadowColor = glow ? '#ff64c8' : 'transparent';
-    ctx.shadowBlur = glow ? 15 : 0;
-    ctx.beginPath();
-    ctx.moveTo(s.x1, s.y1);
-    ctx.lineTo(s.x2, s.y2);
-    ctx.lineTo(s.x3, s.y3);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-    if (s.hit > 0) s.hit--;
-  }
+  camera.position.copy(camCurrent.pos);
+  camera.lookAt(camCurrent.lookAt);
+}
 
-  // Bumpers
-  for (const b of bumpers) {
-    const glow = b.hit > 0;
-    const baseColor = glow ? '#ff6b6b' : '#e84393';
-    ctx.shadowColor = baseColor;
-    ctx.shadowBlur = glow ? 25 : 10;
-    ctx.beginPath();
-    ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-    ctx.fillStyle = glow ? 'rgba(255,107,107,0.9)' : 'rgba(232,67,147,0.6)';
-    ctx.fill();
-    ctx.strokeStyle = baseColor;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    // Inner ring
-    ctx.beginPath();
-    ctx.arc(b.x, b.y, b.r * 0.5, 0, Math.PI * 2);
-    ctx.fillStyle = glow ? '#fff' : 'rgba(255,255,255,0.5)';
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    if (b.hit > 0) b.hit--;
-    // Score label
-    ctx.fillStyle = '#fff';
-    ctx.font = '10px Courier New';
-    ctx.textAlign = 'center';
-    ctx.fillText(b.score, b.x, b.y + b.r + 14);
-  }
+// ─── Tree sway ───
+function swayTrees(elapsed) {
+  trees.forEach((tree, i) => {
+    tree.rotation.z = Math.sin(elapsed * 0.4 + i * 1.5) * 0.02;
+    tree.rotation.x = Math.cos(elapsed * 0.3 + i * 2.0) * 0.01;
+  });
+}
 
-  // Targets
-  for (const t of targets) {
-    ctx.shadowColor = t.lit ? '#00ff88' : '#4488ff';
-    ctx.shadowBlur = t.lit ? 15 : 5;
-    ctx.fillStyle = t.lit ? '#00ff88' : 'rgba(68,136,255,0.5)';
-    ctx.fillRect(t.x - t.w / 2, t.y - t.h / 2, t.w, t.h);
-    ctx.shadowBlur = 0;
+// ─── Sync 3D scene with physics ───
+function syncScene(elapsed) {
+  // Camera
+  updateCamera(elapsed);
+
+  // Tree sway
+  swayTrees(elapsed);
+
+  // Tiny flowers sway
+  tinyFlowers.forEach((f, i) => {
+    f.rotation.z = Math.sin(elapsed * 0.8 + i * 2) * 0.05;
+  });
+
+  // Silver marble ball
+  if (ball.active || !launched) {
+    ballGroup.visible = true;
+    ballGroup.position.set(ball.x, ball.y, 10);
+
+    // Rolling rotation based on velocity
+    if (ball.active) {
+      marbleMesh.rotation.x += ball.vy * 0.008;
+      marbleMesh.rotation.z -= ball.vx * 0.008;
+    }
+  } else {
+    ballGroup.visible = false;
   }
 
   // Flippers
-  for (const f of flippers) {
-    const endX = f.x + Math.cos(f.angle) * f.length;
-    const endY = f.y + Math.sin(f.angle) * f.length;
-    ctx.shadowColor = '#00d2ff';
-    ctx.shadowBlur = 10;
-    ctx.strokeStyle = '#00d2ff';
-    ctx.lineWidth = 10;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(f.x, f.y);
-    ctx.lineTo(endX, endY);
-    ctx.stroke();
-    // Pivot
-    ctx.beginPath();
-    ctx.arc(f.x, f.y, 6, 0, Math.PI * 2);
-    ctx.fillStyle = '#00d2ff';
-    ctx.fill();
-    ctx.shadowBlur = 0;
+  flippers.forEach((f, i) => {
+    const g = flipperGroups[i];
+    g.rotation.z = f.angle - (i === 0 ? 0 : Math.PI);
+  });
+
+  // Bumper hit animations
+  for (let i = 0; i < bumpers.length; i++) {
+    const b = bumpers[i], bm = bumperMeshes[i];
+    if (b.hit > 0) {
+      if (b.hit === 12) lastBumperHitTime = elapsed;
+      const t = b.hit / 12;
+      bm.group.scale.setScalar(1 + t * 0.25);
+      bm.capMat.emissive.setHex(0xff4020);
+      bm.capMat.emissiveIntensity = 0.8 * t;
+      bm.light.intensity = 3 * t;
+      bm.light.color.setHex(0xffa050);
+      b.hit--;
+      if (b.hit === 0) {
+        bm.group.scale.setScalar(1);
+        bm.capMat.emissive.setHex(0x200505);
+        bm.capMat.emissiveIntensity = 0.2;
+        bm.light.intensity = 0.3;
+      }
+    }
   }
 
-  // Plunger lane
-  ctx.fillStyle = 'rgba(50, 30, 80, 0.5)';
-  ctx.fillRect(W - 35, 10, 25, H - 10);
+  // Slingshot hit
+  for (let i = 0; i < slings.length; i++) {
+    const s = slings[i];
+    if (s.hit > 0) {
+      slingMeshes[i].mat.emissive.setHex(0xff6040);
+      slingMeshes[i].mat.emissiveIntensity = 0.5 * (s.hit / 10);
+      s.hit--;
+      if (s.hit === 0) {
+        slingMeshes[i].mat.emissive.setHex(0x100505);
+        slingMeshes[i].mat.emissiveIntensity = 0.1;
+      }
+    }
+  }
+
+  // Target lit state
+  targets.forEach((t, i) => {
+    const tm = targetMeshes[i];
+    if (t.lit) {
+      tm.bodyMat.color.setHex(0xf0d060);
+      tm.bodyMat.emissive.setHex(0xd0a030);
+      tm.bodyMat.emissiveIntensity = 0.5 + Math.sin(elapsed * 4 + i) * 0.3;
+      tm.group.position.z = 5 + Math.sin(elapsed * 3 + i) * 2;
+    } else {
+      tm.bodyMat.color.setHex(0xc02040);
+      tm.bodyMat.emissive.setHex(0x200508);
+      tm.bodyMat.emissiveIntensity = 0.1;
+      tm.group.position.z = 5;
+    }
+  });
 
   // Plunger
-  if (!ball.active) {
-    ctx.shadowColor = '#ff6b35';
-    ctx.shadowBlur = 10;
-    ctx.fillStyle = '#ff6b35';
-    const plungerTop = H - 30 - (plungerPower / 100) * 30;
-    ctx.fillRect(W - 32, plungerTop, 19, 20);
-    // Spring
-    ctx.strokeStyle = 'rgba(255,107,53,0.6)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 5; i++) {
-      const sy = H - 8 - i * (plungerPower / 100 * 6 + 4);
-      ctx.beginPath();
-      ctx.moveTo(W - 30, sy);
-      ctx.lineTo(W - 15, sy - 2);
-      ctx.stroke();
-    }
-    // Power bar
-    if (plungerPower > 0) {
-      ctx.fillStyle = 'hsl(' + (30 - plungerPower * 0.3) + ', 100%, 50%)';
-      ctx.fillRect(W - 6, H - 30 - plungerPower * 0.4, 4, plungerPower * 0.4);
-    }
-    ctx.shadowBlur = 0;
+  plungerMesh.position.y = H - 40 + (plungerPower / 100) * 20;
+  plungerMesh.visible = !ball.active;
+
+  // Fireflies
+  fireflyMat.uniforms.u_time.value = elapsed;
+
+  // Falling leaves
+  leafMat.uniforms.u_time.value = elapsed;
+
+  // Dust motes
+  dustMat.uniforms.u_time.value = elapsed;
+
+  // Mist drift
+  mistPlanes.forEach((m, i) => {
+    m.mesh.position.x = W / 2 + Math.sin(elapsed * m.speed + m.phase) * 150;
+    m.mesh.material.opacity = 0.025 + 0.015 * Math.sin(elapsed * 0.3 + m.phase);
+  });
+
+  // Volumetric light rays — update shader time and gentle sway
+  lightRays.forEach(r => {
+    r.mat.uniforms.u_time.value = elapsed;
+    // Gentle sway like light shifting through branches
+    r.mesh.position.x = r.baseX + Math.sin(elapsed * 0.15 + r.phase) * 12;
+    r.mesh.rotation.z += (Math.sin(elapsed * 0.1 + r.phase * 0.7) * 0.03 - r.mesh.rotation.z) * 0.05;
+    // Ground spot follows beam
+    r.spot.position.x = r.mesh.position.x + Math.sin(r.mesh.rotation.z) * 40;
+    r.spotMat.opacity = 0.025 + 0.02 * Math.sin(elapsed * 0.8 + r.phase * 3.0) * Math.sin(elapsed * 1.3 + r.phase * 1.7);
+  });
+
+  // Wind variation on ambient audio
+  if (windGain) {
+    windGain.gain.value = 0.012 + Math.sin(elapsed * 0.15) * 0.005;
   }
 
-  // Bunny ball
-  if (ball.active || !launched) {
-    const bx = ball.x, by = ball.y, br = ball.r;
-    // Rotation based on velocity
-    const angle = Math.atan2(ball.vy, ball.vx);
-
-    ctx.save();
-    ctx.translate(bx, by);
-
-    // Soft glow
-    ctx.shadowColor = 'rgba(255,220,255,0.6)';
-    ctx.shadowBlur = 18;
-
-    // Ears (drawn behind body, pointing "up" relative to motion)
-    const earLen = br * 2.2;
-    const earW = br * 0.45;
-    const earSpread = 0.35;
-    for (const side of [-1, 1]) {
-      const earAngle = -Math.PI / 2 + side * earSpread;
-      const ex = Math.cos(earAngle) * br * 0.4;
-      const ey = Math.sin(earAngle) * br * 0.4;
-      ctx.save();
-      ctx.translate(ex, ey);
-      ctx.rotate(earAngle + Math.PI / 2);
-      // Outer ear
-      ctx.beginPath();
-      ctx.ellipse(0, -earLen / 2, earW, earLen / 2, 0, 0, Math.PI * 2);
-      ctx.fillStyle = '#f0e0ee';
-      ctx.fill();
-      // Inner ear
-      ctx.beginPath();
-      ctx.ellipse(0, -earLen / 2, earW * 0.55, earLen * 0.38, 0, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffb0c8';
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Body
-    const bodyGrad = ctx.createRadialGradient(-1, -1, 0, 0, 0, br);
-    bodyGrad.addColorStop(0, '#ffffff');
-    bodyGrad.addColorStop(0.6, '#f5eef5');
-    bodyGrad.addColorStop(1, '#e0d0e0');
-    ctx.beginPath();
-    ctx.arc(0, 0, br, 0, Math.PI * 2);
-    ctx.fillStyle = bodyGrad;
-    ctx.fill();
-
-    ctx.shadowBlur = 0;
-
-    // Eyes
-    const eyeSpacing = br * 0.35;
-    const eyeY = -br * 0.15;
-    for (const side of [-1, 1]) {
-      // White
-      ctx.beginPath();
-      ctx.arc(side * eyeSpacing, eyeY, br * 0.22, 0, Math.PI * 2);
-      ctx.fillStyle = '#1a1a2e';
-      ctx.fill();
-      // Glint
-      ctx.beginPath();
-      ctx.arc(side * eyeSpacing + br * 0.06, eyeY - br * 0.08, br * 0.08, 0, Math.PI * 2);
-      ctx.fillStyle = '#fff';
-      ctx.fill();
-    }
-
-    // Nose
-    ctx.beginPath();
-    ctx.ellipse(0, br * 0.2, br * 0.15, br * 0.1, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffb0c8';
-    ctx.fill();
-
-    // Mouth
-    ctx.strokeStyle = '#d090a0';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.arc(-br * 0.1, br * 0.32, br * 0.12, 0, Math.PI * 0.8);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(br * 0.1, br * 0.32, br * 0.12, Math.PI * 0.2, Math.PI);
-    ctx.stroke();
-
-    // Cheek blush
-    for (const side of [-1, 1]) {
-      ctx.beginPath();
-      ctx.arc(side * br * 0.6, br * 0.15, br * 0.18, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255,150,180,0.3)';
-      ctx.fill();
-    }
-
-    ctx.restore();
-  }
-
-  // Drain zone markers
-  ctx.fillStyle = 'rgba(255, 50, 50, 0.15)';
-  ctx.fillRect(80, H - 20, W - 160, 20);
+  // Ghibli shader
+  ghibliPass.uniforms.u_time.value = elapsed;
 }
 
-function gameLoop() {
+// ─── Main loop ───
+function animate() {
+  requestAnimationFrame(animate);
+  const elapsed = clock.getElapsedTime();
   update();
-  draw();
-  requestAnimationFrame(gameLoop);
+  syncScene(elapsed);
+  composer.render();
 }
 
-gameLoop();
-</script>
-</body>
-</html>
-gameLoop);
-}
-
-gameLoop();
+animate();
 </script>
 </body>
 </html>
